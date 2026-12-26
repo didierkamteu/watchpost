@@ -1,0 +1,8 @@
+{
+  "directories": ["/usr/share/zoneinfo"],
+  "exclude": ["/usr/share/zoneinfo/posix", "/usr/share/zoneinfo/right"],
+  "baseline": "/home/alice/.local/share/watchpost/baseline.json",
+  "public_key": "/home/alice/.config/watchpost/public.key",
+  "rescan_interval": "15m",
+  "debounce": "200ms"
+}

@@ -1,0 +1,8 @@
+{
+  "directories": ["/etc"],
+  "exclude": ["/etc/watchpost"],
+  "baseline": "/var/lib/watchpost/baseline.json",
+  "public_key": "/etc/watchpost/public.key",
+  "rescan_interval": "15m",
+  "debounce": "200ms"
+}
