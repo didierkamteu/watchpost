@@ -17,7 +17,7 @@ func TestRunHelp(t *testing.T) {
 		if code != 0 || stderr.Len() != 0 {
 			t.Fatalf("arguments %q, code %d, erreur %q", args, code, stderr.String())
 		}
-		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>", "baseline --config <chemin> --out <fichier>", "keygen --out", "sign --key"} {
+		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>", "baseline --config <chemin> --out <fichier>", "keygen --out", "sign --key", "check --config <chemin>"} {
 			if !strings.Contains(stdout.String(), want) {
 				t.Errorf("arguments %q, texte absent de l’aide %q", args, want)
 			}

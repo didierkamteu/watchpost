@@ -9,7 +9,7 @@ import (
 	"github.com/didierkamteu/watchpost/internal/config"
 )
 
-var version = "dev"
+var version = "v0.1.0"
 
 const usage = `Watchpost surveille l’intégrité des fichiers sous Linux.
 
@@ -19,12 +19,14 @@ Utilisation
   watchpost baseline --config <chemin> --out <fichier>
   watchpost keygen --out <dossier>
   watchpost sign --key <clé privée> <référence>
+  watchpost check --config <chemin>
 
 Commandes
   validate     Vérifier la configuration JSON.
   baseline     Créer une référence JSON sans écraser un fichier existant.
   keygen       Créer les clés Ed25519 private.key et public.key.
   sign         Valider la référence et écrire sa signature dans <référence>.sig.
+  check        Comparer les fichiers à la référence signée.
 
 Options
   -h, --help   Afficher cette aide.
@@ -47,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runKeygen(args[1:], stdout, stderr)
 	case args[0] == "sign":
 		return runSign(args[1:], stdout, stderr)
+	case args[0] == "check":
+		return runCheck(args[1:], stdout, stderr)
 	case len(args) > 1:
 		fmt.Fprintln(stderr, "watchpost accepte une seule option à la fois.")
 		return 2
