@@ -1,0 +1,34 @@
+name: Vérifications Go
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer les sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer la version de Go du module
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Vérifier le formatage
+        run: |
+          fichiers=$(gofmt -l .)
+          if [ -n "$fichiers" ]; then
+            printf 'Fichiers à reformater avec gofmt\n%s\n' "$fichiers"
+            exit 1
+          fi
+
+      - name: Analyser le code
+        run: go vet ./...
+
+      - name: Exécuter les tests avec détection des courses
+        run: go test -race ./...
