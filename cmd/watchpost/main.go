@@ -17,10 +17,14 @@ Utilisation
   watchpost [--help | --version]
   watchpost validate --config <chemin>
   watchpost baseline --config <chemin> --out <fichier>
+  watchpost keygen --out <dossier>
+  watchpost sign --key <clé privée> <référence>
 
 Commandes
   validate     Vérifier la configuration JSON.
   baseline     Créer une référence JSON sans écraser un fichier existant.
+  keygen       Créer les clés Ed25519 private.key et public.key.
+  sign         Valider la référence et écrire sa signature dans <référence>.sig.
 
 Options
   -h, --help   Afficher cette aide.
@@ -39,6 +43,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runValidate(args[1:], stdout, stderr)
 	case args[0] == "baseline":
 		return runBaseline(args[1:], stdout, stderr)
+	case args[0] == "keygen":
+		return runKeygen(args[1:], stdout, stderr)
+	case args[0] == "sign":
+		return runSign(args[1:], stdout, stderr)
 	case len(args) > 1:
 		fmt.Fprintln(stderr, "watchpost accepte une seule option à la fois.")
 		return 2
@@ -50,6 +58,42 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Argument inconnu %q. Consultez watchpost --help.\n", args[0])
 		return 2
 	}
+	return 0
+}
+
+func runKeygen(args []string, stdout, stderr io.Writer) int {
+	const help = "Utilisation\n  watchpost keygen --out <dossier>"
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(stdout, help)
+		return 0
+	}
+	if len(args) != 2 || args[0] != "--out" || args[1] == "" {
+		fmt.Fprintln(stderr, help)
+		return 2
+	}
+	if err := baseline.GenerateKeys(args[1]); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintf(stdout, "Clés Ed25519 créées dans %q.\n", args[1])
+	return 0
+}
+
+func runSign(args []string, stdout, stderr io.Writer) int {
+	const help = "Utilisation\n  watchpost sign --key <clé privée> <référence>"
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(stdout, help)
+		return 0
+	}
+	if len(args) != 3 || args[0] != "--key" || args[1] == "" || args[2] == "" {
+		fmt.Fprintln(stderr, help)
+		return 2
+	}
+	if err := baseline.Sign(args[1], args[2]); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintf(stdout, "Signature créée dans %q.\n", args[2]+".sig")
 	return 0
 }
 

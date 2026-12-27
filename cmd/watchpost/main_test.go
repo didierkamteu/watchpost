@@ -17,7 +17,7 @@ func TestRunHelp(t *testing.T) {
 		if code != 0 || stderr.Len() != 0 {
 			t.Fatalf("arguments %q, code %d, erreur %q", args, code, stderr.String())
 		}
-		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>", "baseline --config <chemin> --out <fichier>"} {
+		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>", "baseline --config <chemin> --out <fichier>", "keygen --out", "sign --key"} {
 			if !strings.Contains(stdout.String(), want) {
 				t.Errorf("arguments %q, texte absent de l’aide %q", args, want)
 			}
@@ -38,7 +38,16 @@ func TestRunBaseline(t *testing.T) {
 	if code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), out) {
 		t.Fatalf("code %d, sortie %q, erreur %q", code, stdout.String(), stderr.String())
 	}
-	if _, err := baseline.Load(out); err != nil {
+	keys := filepath.Join(dir, "keys")
+	private := filepath.Join(keys, "private.key")
+	public := filepath.Join(keys, "public.key")
+	for _, args := range [][]string{{"keygen", "--out", keys}, {"sign", "--key", private, out}} {
+		stdout.Reset()
+		if code := run(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 || stdout.Len() == 0 {
+			t.Fatalf("arguments %q, code %d, erreur %q", args, code, stderr.String())
+		}
+	}
+	if _, err := baseline.Load(out, public); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(out)
@@ -52,6 +61,26 @@ func TestRunBaseline(t *testing.T) {
 	}
 	if after, err := os.ReadFile(out); err != nil || string(after) != string(before) {
 		t.Fatalf("référence existante altérée (%v)", err)
+	}
+}
+
+func TestSigningCommands(t *testing.T) {
+	for _, command := range []string{"keygen", "sign"} {
+		var stdout, stderr strings.Builder
+		if code := run([]string{command, "--help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), command) || stderr.Len() != 0 {
+			t.Errorf("aide incorrecte pour %s", command)
+		}
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"keygen"}, {"keygen", "--out", ""}, {"keygen", "--out", filepath.Join(dir, "absent", "keys")},
+		{"sign"}, {"sign", "--key", "private.key"}, {"sign", "--key", "private.key", filepath.Join(dir, "absent")},
+		{"sign", "--key", "private.key", "ref.json", "--no-verify"},
+	} {
+		var stdout, stderr strings.Builder
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Errorf("arguments %q, code %d, erreur %q", args, code, stderr.String())
+		}
 	}
 }
 

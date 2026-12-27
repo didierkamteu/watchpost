@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,14 +118,8 @@ func ScopeHash(directories, exclude []string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func Load(path string) (Baseline, error) {
-	if !utf8.ValidString(path) {
-		return Baseline{}, fmt.Errorf("chemin de référence non UTF-8 %q", path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Baseline{}, fmt.Errorf("lecture de la référence (%w)", err)
-	}
+// parse est réservé à la validation avant signature et aux octets vérifiés.
+func parse(data []byte) (Baseline, error) {
 	if !utf8.Valid(data) {
 		return Baseline{}, errors.New("référence non UTF-8")
 	}

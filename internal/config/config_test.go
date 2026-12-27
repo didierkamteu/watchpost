@@ -87,7 +87,7 @@ func TestLoadNormalizedPaths(t *testing.T) {
 
 func TestLoadBaseline(t *testing.T) {
 	for _, data := range []string{
-		`{"directories":["/srv"], "exclude":["/srv/ref.json"], "baseline":"/srv/ref.json", "public_key":"/key"}`,
+		`{"directories":["/srv"], "exclude":["/srv/ref.json","/srv/ref.json.sig"], "baseline":"/srv/ref.json", "public_key":"/key"}`,
 		`{"directories":["/srv"], "baseline":"/srv-old/ref.json", "public_key":"/key"}`,
 	} {
 		if _, err := loadJSON(t, data); err != nil {
@@ -96,15 +96,22 @@ func TestLoadBaseline(t *testing.T) {
 	}
 }
 
+func TestLoadRequiresSignatureExclusion(t *testing.T) {
+	_, err := loadJSON(t, `{"directories":["/srv"], "exclude":["/srv/ref.json"], "baseline":"/srv/ref.json", "public_key":"/key"}`)
+	if err == nil || !strings.Contains(err.Error(), "/srv/ref.json.sig") {
+		t.Fatalf("exclusion manquante de la signature non signalée (%v)", err)
+	}
+}
+
 func TestLoadExcludedBaselineStillValidates(t *testing.T) {
 	data := `{
 		"directories": ["/srv/data", "/opt/app"],
-		"exclude": ["/srv/data/ref.json"],
+		"exclude": ["/srv/data/ref.json", "/srv/data/ref.json.sig"],
 		"baseline": "/srv/data/ref.json",
 		"public_key": "/key"
 	}`
 	t.Run("autre racine exclue", func(t *testing.T) {
-		_, err := loadJSON(t, strings.Replace(data, `["/srv/data/ref.json"]`, `["/srv/data/ref.json", "/opt"]`, 1))
+		_, err := loadJSON(t, strings.Replace(data, `"/srv/data/ref.json.sig"`, `"/srv/data/ref.json.sig", "/opt"`, 1))
 		if err == nil || !strings.Contains(err.Error(), "/opt/app") {
 			t.Fatalf("rejet attendu pour /opt/app, reçu %v", err)
 		}

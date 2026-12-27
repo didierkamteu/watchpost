@@ -131,20 +131,30 @@ func (c *Config) validatePaths() error {
 	return cleanPath("public_key", &c.PublicKey)
 }
 
-// ValidateBaselinePath vérifie le périmètre pour un chemin absolu normalisé.
+// ValidateBaselinePath vérifie la référence et sa signature séparée.
 // La même règle s’applique à la référence configurée et à la sortie de la CLI.
 func (c Config) ValidateBaselinePath(path string) error {
+	if c.monitors(path) {
+		return fmt.Errorf("la référence %q se trouve dans le périmètre surveillé sans exclusion", path)
+	}
+	if c.monitors(path + ".sig") {
+		return fmt.Errorf("la signature %q se trouve dans le périmètre surveillé sans exclusion", path+".sig")
+	}
+	return nil
+}
+
+func (c Config) monitors(path string) bool {
 	for _, excluded := range c.Exclude {
 		if contains(excluded, path) {
-			return nil
+			return false
 		}
 	}
 	for _, root := range c.Directories {
 		if contains(root, path) {
-			return fmt.Errorf("la référence %q se trouve dans %q sans exclusion", path, root)
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 func cleanPath(field string, path *string) error {

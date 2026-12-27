@@ -31,6 +31,15 @@ func requireEmpty(t *testing.T, dir string) {
 	}
 }
 
+func signAndLoad(t *testing.T, path string) Baseline {
+	t.Helper()
+	private, public := testKeys(t)
+	must(t, Sign(private, path))
+	ref, err := Load(path, public)
+	must(t, err)
+	return ref
+}
+
 func TestCreateAndLoad(t *testing.T) {
 	root, output := t.TempDir(), t.TempDir()
 	path := filepath.Join(output, "reference.json")
@@ -42,8 +51,7 @@ func TestCreateAndLoad(t *testing.T) {
 	must(t, unix.Mkfifo(pipe, 0600))
 	cfg := config.Config{Directories: []string{root}}
 	must(t, Create(cfg, path))
-	ref, err := Load(path)
-	must(t, err)
+	ref := signAndLoad(t, path)
 	if ref.Version != 1 || ref.Algorithm != "sha256" || ref.CreatedAt.IsZero() ||
 		!validHash(ref.ScopeHash) || len(ref.Entries) != 4 {
 		t.Fatalf("référence inattendue %+v", ref)
@@ -168,9 +176,13 @@ func TestOutputScope(t *testing.T) {
 	}
 	requireEmpty(t, root)
 	cfg.Exclude = []string{path}
+	if err := Create(cfg, path); err == nil || !strings.Contains(err.Error(), path+".sig") {
+		t.Fatalf("signature dans le périmètre non refusée (%v)", err)
+	}
+	requireEmpty(t, root)
+	cfg.Exclude = append(cfg.Exclude, path+".sig")
 	must(t, Create(cfg, path))
-	ref, err := Load(path)
-	must(t, err)
+	ref := signAndLoad(t, path)
 	if _, ok := ref.Entries[path]; ok {
 		t.Fatal("référence incluse dans son propre inventaire")
 	}
@@ -187,13 +199,11 @@ func TestOutputSymlinkParent(t *testing.T) {
 	requireEmpty(t, output)
 }
 
-func TestStrictLoad(t *testing.T) {
+func TestStrictParse(t *testing.T) {
 	const entry = `{"type":"directory","mode":0,"uid":0,"gid":0}`
 	valid := `{"version":1,"created_at":"2026-01-01T00:00:00Z","algorithm":"sha256","scope_hash":"` +
 		strings.Repeat("a", 64) + `","entries":{"/srv":` + entry + `}}`
-	path := filepath.Join(t.TempDir(), "ref.json")
-	must(t, os.WriteFile(path, []byte(valid), 0600))
-	_, err := Load(path)
+	_, err := parse([]byte(valid))
 	must(t, err)
 	for _, tc := range []struct{ name, old, replacement, want string }{
 		{"champ inconnu", `"version"`, `"extra":1,"version"`, "inconnu"},
@@ -211,8 +221,7 @@ func TestStrictLoad(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := strings.Replace(valid, tc.old, tc.replacement, 1)
-			must(t, os.WriteFile(path, []byte(data), 0600))
-			if _, err := Load(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := parse([]byte(data)); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("rejet attendu pour %s, obtenu %v", tc.name, err)
 			}
 		})
@@ -257,8 +266,7 @@ func TestDirectorySyncFailureAfterPublication(t *testing.T) {
 		!strings.Contains(err.Error(), "durabilité n’est pas garantie") {
 		t.Fatalf("erreur de durabilité attendue, obtenu %v", err)
 	}
-	got, err := Load(path)
-	must(t, err)
+	got := signAndLoad(t, path)
 	if got.ScopeHash != ref.ScopeHash {
 		t.Fatal("la référence publiée ne correspond pas au périmètre attendu")
 	}
@@ -279,11 +287,10 @@ func TestConcurrentPublication(t *testing.T) {
 	if first != nil || !errors.Is(second, os.ErrExist) {
 		t.Fatalf("une seule publication attendue (%v, %v)", first, second)
 	}
-	_, err := Load(path)
-	must(t, err)
 	files, err := os.ReadDir(dir)
 	must(t, err)
 	if len(files) != 1 {
 		t.Fatalf("fichier résiduel après publication %v", files)
 	}
+	signAndLoad(t, path)
 }

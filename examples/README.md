@@ -21,8 +21,9 @@ laisse la clé publique et la référence sous le contrôle du même utilisateur
 ## Profil système
 
 `etc.json` couvre `/etc` et exclut `/etc/watchpost`. La référence est placée
-dans `/var/lib/watchpost`. Réserver à root l’écriture de la configuration, de
-la clé publique, de la référence et de leurs répertoires parents.
+dans `/var/lib/watchpost` avec sa signature. Réserver à root l’écriture de la
+configuration, de la clé publique, de la référence, de la signature et de
+leurs répertoires parents.
 
 Pour la future surveillance des fichiers protégés de `/etc`, ce profil prévoit
 un compte de service dédié avec `CAP_DAC_READ_SEARCH`. Cette capacité permet de
@@ -38,7 +39,9 @@ Le fichier JSON n’accorde aucun privilège.
   sous-dossiers sont également interdits comme racines de surveillance.
 - `exclude` est facultatif. Chaque exclusion couvre le chemin indiqué et ses
   descendants. Elle ne peut viser ni une racine surveillée ni un de ses parents.
-  Une référence dans une racine surveillée doit être exclue.
+  Une référence dans une racine surveillée doit être exclue avec sa signature.
+  Pour `/srv/ref.json`, exclure `/srv/ref.json` et `/srv/ref.json.sig` ou un
+  sous-répertoire commun qui les contient.
 - Les comparaisons utilisent les chemins normalisés, sans résolution des liens.
 - `rescan_interval` vaut `15m` par défaut. Sa valeur minimale est `1s`.
   `debounce` vaut `200ms` par défaut. La valeur `"0s"` désactive le regroupement.
