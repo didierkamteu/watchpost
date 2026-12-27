@@ -43,6 +43,15 @@ func TestLoadReadError(t *testing.T) {
 	}
 }
 
+func TestLoadInvalidUTF8(t *testing.T) {
+	if _, err := Load("/config\xff"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("chemin de configuration non UTF-8 accepté (%v)", err)
+	}
+	if _, err := loadJSON(t, strings.Replace(validJSON, "/srv/data", "/srv/\xff", 1)); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("chemin non UTF-8 dans le JSON accepté (%v)", err)
+	}
+}
+
 func TestLoadAllowedBoundaries(t *testing.T) {
 	_, err := loadJSON(t, `{
 		"directories": ["/proc-old", "/system", "/development"],

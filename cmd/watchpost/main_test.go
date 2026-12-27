@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/didierkamteu/watchpost/internal/baseline"
 )
 
 func TestRunHelp(t *testing.T) {
@@ -14,10 +17,82 @@ func TestRunHelp(t *testing.T) {
 		if code != 0 || stderr.Len() != 0 {
 			t.Fatalf("arguments %q, code %d, erreur %q", args, code, stderr.String())
 		}
-		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>"} {
+		for _, want := range []string{"watchpost", "--help", "--version", "validate --config <chemin>", "baseline --config <chemin> --out <fichier>"} {
 			if !strings.Contains(stdout.String(), want) {
 				t.Errorf("arguments %q, texte absent de l’aide %q", args, want)
 			}
+		}
+	}
+}
+
+func TestRunBaseline(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	out := filepath.Join(dir, "ref.json")
+	data := fmt.Sprintf(`{"directories":[%q],"baseline":"/ref.json","public_key":"/key"}`, t.TempDir())
+	if err := os.WriteFile(cfg, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	code := run([]string{"baseline", "--config", cfg, "--out", out}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), out) {
+		t.Fatalf("code %d, sortie %q, erreur %q", code, stdout.String(), stderr.String())
+	}
+	if _, err := baseline.Load(out); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	code = run([]string{"baseline", "--out", out, "--config", cfg}, &stdout, &stderr)
+	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "existe déjà") {
+		t.Fatalf("écrasement non refusé (%d, %q)", code, stderr.String())
+	}
+	if after, err := os.ReadFile(out); err != nil || string(after) != string(before) {
+		t.Fatalf("référence existante altérée (%v)", err)
+	}
+}
+
+func TestRunBaselineIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	out := filepath.Join(dir, "ref.json")
+	a, b := filepath.Join(dir, "absent-a"), filepath.Join(dir, "absent-b")
+	data := fmt.Sprintf(`{"directories":[%q,%q,%q],"baseline":"/ref.json","public_key":"/key"}`, b, t.TempDir(), a)
+	if err := os.WriteFile(cfg, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	code := run([]string{"baseline", "--config", cfg, "--out", out}, &stdout, &stderr)
+	if code != 2 || stdout.Len() != 0 {
+		t.Fatalf("code %d, sortie %q", code, stdout.String())
+	}
+	for _, want := range []string{"parcours incomplet", a, b} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("texte absent %q dans %q", want, stderr.String())
+		}
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Fatalf("référence inattendue (%v)", err)
+	}
+}
+
+func TestRunBaselineUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"baseline"}, {"baseline", "--help"}, {"baseline", "--config", "config.json"},
+		{"baseline", "--out", "ref.json"}, {"baseline", "--config", "a", "--config", "b"},
+		{"baseline", "--config", "a", "--unknown", "b"},
+	} {
+		var stdout, stderr strings.Builder
+		code := run(args, &stdout, &stderr)
+		if len(args) == 2 && args[1] == "--help" {
+			if code != 0 || !strings.Contains(stdout.String(), "--out") || stderr.Len() != 0 {
+				t.Errorf("aide incorrecte (%d, %q, %q)", code, stdout.String(), stderr.String())
+			}
+		} else if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Utilisation") {
+			t.Errorf("arguments %q, code %d, erreur %q", args, code, stderr.String())
 		}
 	}
 }

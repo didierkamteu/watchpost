@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -23,6 +24,9 @@ type Config struct {
 
 // Load valide les chemins sans ouvrir les fichiers désignés par la configuration.
 func Load(path string) (Config, error) {
+	if !utf8.ValidString(path) {
+		return Config{}, fmt.Errorf("chemin de configuration non UTF-8 %q", path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		switch {
@@ -33,6 +37,9 @@ func Load(path string) (Config, error) {
 		default:
 			return Config{}, fmt.Errorf("lecture impossible du fichier de configuration (%w)", err)
 		}
+	}
+	if !utf8.Valid(data) {
+		return Config{}, errors.New("configuration non UTF-8")
 	}
 
 	var raw struct {
@@ -115,24 +122,26 @@ func (c *Config) validatePaths() error {
 			}
 		}
 	}
-	if err := c.validateBaseline(); err != nil {
+	if err := cleanPath("baseline", &c.Baseline); err != nil {
+		return err
+	}
+	if err := c.ValidateBaselinePath(c.Baseline); err != nil {
 		return err
 	}
 	return cleanPath("public_key", &c.PublicKey)
 }
 
-func (c *Config) validateBaseline() error {
-	if err := cleanPath("baseline", &c.Baseline); err != nil {
-		return err
-	}
+// ValidateBaselinePath vérifie le périmètre pour un chemin absolu normalisé.
+// La même règle s’applique à la référence configurée et à la sortie de la CLI.
+func (c Config) ValidateBaselinePath(path string) error {
 	for _, excluded := range c.Exclude {
-		if contains(excluded, c.Baseline) {
+		if contains(excluded, path) {
 			return nil
 		}
 	}
 	for _, root := range c.Directories {
-		if contains(root, c.Baseline) {
-			return fmt.Errorf("la référence %q se trouve dans %q sans exclusion", c.Baseline, root)
+		if contains(root, path) {
+			return fmt.Errorf("la référence %q se trouve dans %q sans exclusion", path, root)
 		}
 	}
 	return nil
