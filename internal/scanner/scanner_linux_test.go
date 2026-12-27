@@ -50,7 +50,10 @@ func TestScanMetadataAndOrder(t *testing.T) {
 	}
 	var stat unix.Stat_t
 	must(t, unix.Stat(file, &stat))
-	want := Entry{Path: file, Type: "file", Mode: 0640, UID: stat.Uid, GID: stat.Gid, Size: 5}
+	want := Entry{
+		Path: file, Type: "file", Mode: 0640, UID: stat.Uid, GID: stat.Gid, Size: 5,
+		SHA256: "a41a6138807bea7e591acbae98d154f61ba83164c7186cd7717f79073c3144c7",
+	}
 	if got := first.Entries[2]; got != want {
 		t.Fatalf("entrée obtenue %+v, attendue %+v", got, want)
 	}
@@ -94,7 +97,7 @@ func TestScanSymlinks(t *testing.T) {
 	checkPaths(t, result, root, broken, loop, out)
 	for i, target := range []string{longTarget, ".", outside} {
 		got := result.Entries[i+1]
-		if got.Type != "symlink" || got.Target != target || got.Size != int64(len(target)) {
+		if got.Type != "symlink" || got.Target != target || got.Size != int64(len(target)) || got.SHA256 != "" {
 			t.Errorf("lien incorrect %+v, cible attendue %q", got, target)
 		}
 	}
@@ -181,40 +184,49 @@ func TestWalkDisappearedEntry(t *testing.T) {
 	removed := filepath.Join(root, "a-disparu")
 	kept := filepath.Join(root, "b-present")
 	must(t, os.WriteFile(removed, nil, 0600))
-	must(t, os.WriteFile(kept, nil, 0600))
+	must(t, os.Mkdir(kept, 0700))
 	dir, err := os.Open(root)
 	must(t, err)
 	defer dir.Close()
 
 	// Supprimer l’entrée entre l’énumération et son ouverture, sans course.
 	fd := int(dir.Fd())
-	var result Result
-	names := result.inspect(fd, root)
+	s := scanner{root: root, rootFD: fd}
+	names := s.inspect(fd, root, ".")
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"a-disparu", "b-present"}) {
 		t.Fatalf("énumération inattendue %q", names)
 	}
 	must(t, os.Remove(removed))
 	for _, name := range names {
-		result.walk(fd, root, name, nil)
+		s.walk(name)
 	}
-	checkPaths(t, result, root, kept)
-	if result.Incomplete || len(result.Errors) != 0 {
-		t.Fatalf("la disparition de l’entrée a produit une erreur %+v", result)
+	checkPaths(t, s.Result, root, kept)
+	if s.Incomplete || len(s.Errors) != 0 {
+		t.Fatalf("la disparition de l’entrée a produit une erreur %+v", s.Result)
 	}
 }
 
 func TestScanFileWithoutReadPermission(t *testing.T) {
 	root := t.TempDir()
-	file := filepath.Join(root, "prive")
+	file := filepath.Join(root, "a-prive")
+	kept := filepath.Join(root, "b-lisible")
 	must(t, os.WriteFile(file, []byte("texte"), 0))
-	result := Scan([]string{root}, nil)
-	checkPaths(t, result, root, file)
-	if result.Incomplete || len(result.Errors) != 0 {
-		t.Fatalf("échec de l’inventaire des métadonnées %v", result.Errors)
+	must(t, os.WriteFile(kept, nil, 0600))
+	if unix.Access(file, unix.R_OK) == nil {
+		t.Skip("le compte peut lire un fichier de mode 0000")
 	}
-	if entry := result.Entries[1]; entry.Mode != 0 || entry.Size != 5 || entry.Type != "file" {
+	result := Scan([]string{root}, nil)
+	checkPaths(t, result, root, file, kept)
+	if !result.Incomplete || len(result.Errors) != 1 || result.Errors[0].Path != file ||
+		!errors.Is(result.Errors[0], os.ErrPermission) {
+		t.Fatalf("refus de lecture attendu pour %q, obtenu %+v", file, result)
+	}
+	if entry := result.Entries[1]; entry.Mode != 0 || entry.Size != 5 || entry.Type != "file" || entry.SHA256 != "" {
 		t.Fatalf("métadonnées incorrectes %+v", entry)
+	}
+	if result.Entries[2].SHA256 == "" {
+		t.Fatal("empreinte absente pour le fichier lisible")
 	}
 }
 

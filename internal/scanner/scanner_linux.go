@@ -14,6 +14,7 @@ import (
 
 // Entry décrit l’objet lui-même. Mode contient les permissions et les bits
 // spéciaux Unix (07777). Target conserve le texte du lien, sans résolution.
+// SHA256 contient l’empreinte hexadécimale des fichiers réguliers lus avec succès.
 type Entry struct {
 	Path   string
 	Type   string
@@ -22,6 +23,7 @@ type Entry struct {
 	GID    uint32
 	Size   int64
 	Target string
+	SHA256 string
 }
 
 type Result struct {
@@ -30,13 +32,32 @@ type Result struct {
 	Incomplete bool
 }
 
+type scanner struct {
+	Result
+	root     string
+	rootFD   int
+	excluded map[string]bool
+	procFD   int
+	procErr  error
+	buffer   [64 * 1024]byte
+	readAt   func(int, []byte, int64) (int, error)
+}
+
 // Scan attend les chemins absolus et normalisés de la configuration validée.
 // Les racines font partie de l’inventaire. Les deux listes sont triées par chemin.
 func Scan(directories, exclude []string) Result {
-	var result Result
-	excluded := make(map[string]bool, len(exclude))
+	s := scanner{readAt: unix.Pread}
+	return s.scan(directories, exclude)
+}
+
+func (s *scanner) scan(directories, exclude []string) Result {
+	s.procFD, s.procErr = openProcFD()
+	if s.procErr == nil {
+		defer unix.Close(s.procFD)
+	}
+	s.excluded = make(map[string]bool, len(exclude))
 	for _, path := range exclude {
-		excluded[path] = true
+		s.excluded[path] = true
 	}
 	for _, root := range directories {
 		fd, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
@@ -44,19 +65,20 @@ func Scan(directories, exclude []string) Result {
 			Resolve: unix.RESOLVE_NO_SYMLINKS,
 		})
 		if err != nil {
-			result.report(root, "ouverture de la racine", err)
+			s.report(root, "ouverture de la racine", err)
 			continue
 		}
-		result.walk(fd, root, ".", excluded)
+		s.root, s.rootFD = root, fd
+		s.walk(".")
 		unix.Close(fd)
 	}
-	slices.SortFunc(result.Entries, func(a, b Entry) int {
+	slices.SortFunc(s.Entries, func(a, b Entry) int {
 		return strings.Compare(a.Path, b.Path)
 	})
-	slices.SortFunc(result.Errors, func(a, b *os.PathError) int {
+	slices.SortFunc(s.Errors, func(a, b *os.PathError) int {
 		return strings.Compare(a.Path, b.Path)
 	})
-	return result
+	return s.Result
 }
 
 func (r *Result) report(path, op string, err error) {
@@ -64,64 +86,75 @@ func (r *Result) report(path, op string, err error) {
 	r.Errors = append(r.Errors, &os.PathError{Op: op, Path: path, Err: err})
 }
 
-func (r *Result) walk(rootFD int, root, relative string, excluded map[string]bool) {
-	path := filepath.Join(root, relative)
+// Repartir de la racine pour contrôler à nouveau tous les parents.
+func (s *scanner) openPath(relative string) (int, error) {
+	return unix.Openat2(s.rootFD, relative, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+}
+
+func (s *scanner) walk(relative string) {
+	path := filepath.Join(s.root, relative)
 	// Écarter le répertoire avant de l’ouvrir écarte aussi tous ses descendants.
-	if excluded[path] {
+	if s.excluded[path] {
 		return
 	}
-	fd := rootFD
+	fd := s.rootFD
 	if relative != "." {
-		// Repartir de la racine pour contrôler à nouveau tous les parents.
 		var err error
-		fd, err = unix.Openat2(rootFD, relative, &unix.OpenHow{
-			Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
-			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
-		})
+		fd, err = s.openPath(relative)
 		if errors.Is(err, unix.ENOENT) {
 			// L’entrée ou un de ses parents a disparu depuis l’énumération.
 			return
 		}
 		if err != nil {
-			r.report(path, "ouverture de l’entrée", err)
+			s.report(path, "ouverture de l’entrée", err)
 			return
 		}
 	}
-	names := r.inspect(fd, path)
-	if fd != rootFD {
+	names := s.inspect(fd, path, relative)
+	if fd != s.rootFD {
 		unix.Close(fd)
 	}
 	for _, name := range names {
-		r.walk(rootFD, root, filepath.Join(relative, name), excluded)
+		s.walk(filepath.Join(relative, name))
 	}
 }
 
-func (r *Result) inspect(fd int, path string) []string {
+func (s *scanner) inspect(fd int, path, relative string) []string {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
-		r.report(path, "lecture des métadonnées", err)
+		s.report(path, "lecture des métadonnées", err)
 		return nil
 	}
-	entry := Entry{
-		Path: path, Type: entryType(stat.Mode), Mode: stat.Mode & 07777,
-		UID: stat.Uid, GID: stat.Gid, Size: stat.Size,
-	}
+	entry := Entry{Path: path, Type: entryType(stat.Mode)}
 	var names []string
 	switch entry.Type {
+	case "file":
+		digest, err := s.hashFile(fd, relative, &stat)
+		if errors.Is(err, errDisappeared) {
+			return nil
+		}
+		if err != nil {
+			s.report(path, "calcul SHA-256", err)
+		}
+		entry.SHA256 = digest
 	case "directory":
 		var err error
 		names, err = readDirectory(fd, path)
 		if err != nil {
-			r.report(path, "lecture du répertoire", err)
+			s.report(path, "lecture du répertoire", err)
 		}
 	case "symlink":
 		target, err := readTarget(fd)
 		if err != nil {
-			r.report(path, "lecture du lien", err)
+			s.report(path, "lecture du lien", err)
 		}
 		entry.Target = target
 	}
-	r.Entries = append(r.Entries, entry)
+	entry.Mode, entry.UID, entry.GID, entry.Size = stat.Mode&07777, stat.Uid, stat.Gid, stat.Size
+	s.Entries = append(s.Entries, entry)
 	return names
 }
 
